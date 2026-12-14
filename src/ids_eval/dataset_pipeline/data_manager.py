@@ -11,6 +11,7 @@ from ids_eval.dataset_pipeline.dataset_preprocessor import DatasetPreprocessor
 from ids_eval.dataset_pipeline.dataset_splitter import DatasetSplitter
 from ids_eval.dto.run_config import RunConfig
 from ids_eval.run_config_pipeline.config_manager import ConfigManager
+from ids_eval.enumeration.preprocess_method import PreprocessMethod
 
 
 class DataManager:
