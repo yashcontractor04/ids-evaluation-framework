@@ -31,3 +31,6 @@ external_ids/*
 
 # Environment configuration
 .env
+
+raw_data/
+out/
