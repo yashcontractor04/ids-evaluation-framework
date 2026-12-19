@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
-from dataclasses import dataclass, field
 from typing import Any, Optional
 
 import matplotlib.pyplot as plt
@@ -12,27 +11,11 @@ import seaborn as sns
 from ids_eval.dto.formatted_result import (
     FormattedEvaluation,
     FormattedResults,
-    FormattedTestResult,
+    FormattedTestResult
 )
 from ids_eval.dto.run_config import RunConfig
+from ids_eval.data.results_visualizer import MetricInfo, ComparisonGroup
 from ids_eval.run_config_pipeline.config_manager import ConfigManager
-
-
-@dataclass
-class _MetricInfo:
-    key: str
-    display_name: str
-    unit: str | None
-    higher_is_better: bool | None
-    comparison_chart_type: str  # "grouped_bar" or "horizontal_bar"
-
-
-@dataclass
-class _ComparisonGroup:
-    group_id: str
-    chart_type: str  # "grouped_bar" or "horizontal_bar"
-    metrics: list[_MetricInfo] = field(default_factory=list)
-
 
 class ResultsVisualizer:
     """Generates comparative visualizations based on metrics plugin metadata."""
@@ -45,6 +28,7 @@ class ResultsVisualizer:
         self.visual_dir.mkdir(parents=True, exist_ok=True)
 
     def generate(self, formatted_results: FormattedResults, summary: dict[str, Any]) -> None:
+
         evaluations = formatted_results.evaluations
         if not evaluations:
             self.logger.warning("No evaluations available -- skipping comparison visualizations.")
@@ -78,8 +62,8 @@ class ResultsVisualizer:
         self.logger.info(f"Comparison visualizations saved to {self.visual_dir}")
 
     @staticmethod
-    def _build_comparison_groups(metadata_index: dict[str, dict[str, Any]]) -> dict[str, _ComparisonGroup]:
-        groups: dict[str, _ComparisonGroup] = {}
+    def _build_comparison_groups(metadata_index: dict[str, dict[str, Any]]) -> dict[str, ComparisonGroup]:
+        groups: dict[str, ComparisonGroup] = {}
 
         for key, meta in metadata_index.items():
             group_id = meta.get("comparison_group")
@@ -87,7 +71,7 @@ class ResultsVisualizer:
             if group_id is None or chart_type is None:
                 continue
 
-            info = _MetricInfo(
+            info = MetricInfo(
                 key=key,
                 display_name=meta.get("display_name", key),
                 unit=meta.get("unit"),
@@ -96,17 +80,14 @@ class ResultsVisualizer:
             )
 
             if group_id not in groups:
-                groups[group_id] = _ComparisonGroup(group_id=group_id, chart_type=chart_type, metrics=[info])
+                groups[group_id] = ComparisonGroup(group_id=group_id, chart_type=chart_type, metrics=[info])
             else:
                 groups[group_id].metrics.append(info)
 
         return groups
 
-    def _plot_grouped_bar_for_group(
-        self,
-        evaluations: list[FormattedEvaluation],
-        group: _ComparisonGroup,
-    ) -> None:
+    def _plot_grouped_bar_for_group(self, evaluations: list[FormattedEvaluation], group: ComparisonGroup,) -> None:
+        
         all_data: dict[str, dict[str, dict[str, float]]] = {}
         for mi in group.metrics:
             collected = self._collect_test_metric(evaluations, mi.key)
@@ -128,47 +109,35 @@ class ResultsVisualizer:
                 all_dataset_labels.update(ds_dict.keys())
         datasets_sorted = sorted(all_dataset_labels)
 
-        single_dataset = len(datasets_sorted) == 1
+        safe_group = group.group_id.replace(" ", "_")
 
-        series: list[tuple[str, dict[str, float]]] = []
-        if single_dataset:
-            ds = datasets_sorted[0]
-            for metric_name, model_dict in all_data.items():
+        for metric_name, model_dict in all_data.items():
+            series: list[tuple[str, dict[str, float]]] = []
+
+            for ds in datasets_sorted:
                 values: dict[str, float] = {}
                 for model in models_sorted:
                     val = model_dict.get(model, {}).get(ds)
                     if val is not None:
                         values[model] = val
                 if values:
-                    series.append((metric_name, values))
-        else:
-            for metric_name, model_dict in all_data.items():
-                for ds in datasets_sorted:
-                    values = {}
-                    for model in models_sorted:
-                        val = model_dict.get(model, {}).get(ds)
-                        if val is not None:
-                            values[model] = val
-                    if values:
-                        series.append((f"{metric_name} ({ds})", values))
+                    series.append((ds, values))
+            
+            if not series:
+                continue
 
-        if not series:
-            return
+            safe_metric = metric_name.lower().replace(" ", "_").replace("/", "_")
+            
+            self._render_grouped_bar_chart(
+                models=models_sorted,
+                series=series,
+                title=f"{metric_name} -- {group.group_id.replace('_', ' ').title()}",
+                ylabel="Value",
+                filename=f"comparison_{safe_group}_{safe_metric}.png",
+            )
 
-        safe_group = group.group_id.replace(" ", "_")
-        self._render_grouped_bar_chart(
-            models=models_sorted,
-            series=series,
-            title=f"Comparison -- {group.group_id.replace('_', ' ').title()}",
-            ylabel="Value",
-            filename=f"comparison_{safe_group}.png",
-        )
+    def _plot_heatmaps_for_group(self, evaluations: list[FormattedEvaluation], group: ComparisonGroup) -> None:
 
-    def _plot_heatmaps_for_group(
-        self,
-        evaluations: list[FormattedEvaluation],
-        group: _ComparisonGroup,
-    ) -> None:
         model_evals: dict[str, list[FormattedEvaluation]] = defaultdict(list)
         for ev in evaluations:
             model_evals[ev.model].append(ev)
@@ -189,11 +158,8 @@ class ResultsVisualizer:
                     filename=f"heatmap_{safe_model}_{safe_key}.png",
                 )
 
-    def _plot_horizontal_bar_for_group(
-        self,
-        evaluations: list[FormattedEvaluation],
-        group: _ComparisonGroup,
-    ) -> None:
+    def _plot_horizontal_bar_for_group(self, evaluations: list[FormattedEvaluation], group: ComparisonGroup) -> None:
+
         series: list[tuple[str, dict[str, float]]] = []
 
         for mi in group.metrics:
@@ -243,10 +209,8 @@ class ResultsVisualizer:
             )
 
     @staticmethod
-    def _collect_test_metric(
-        evaluations: list[FormattedEvaluation],
-        key: str,
-    ) -> dict[str, dict[str, float]]:
+    def _collect_test_metric(evaluations: list[FormattedEvaluation], key: str) -> dict[str, dict[str, float]]:
+
         candidates = [key]
         if not key.startswith("test_"):
             candidates.append(f"test_{key}")
@@ -265,10 +229,7 @@ class ResultsVisualizer:
         return dict(data)
 
     @staticmethod
-    def _find_metric_in_test_result(
-        tr: FormattedTestResult,
-        candidates: list[str],
-    ) -> Optional[float]:
+    def _find_metric_in_test_result(tr: FormattedTestResult, candidates: list[str]) -> Optional[float]:
         for metrics_list in tr.metrics.values():
             for m in metrics_list:
                 if m.key in candidates and isinstance(m.value, (int, float)):
@@ -277,10 +238,12 @@ class ResultsVisualizer:
 
     @staticmethod
     def _collect_model_sizes(evaluations: list[FormattedEvaluation]) -> dict[str, float]:
+
         sizes: dict[str, float] = {}
         for ev in evaluations:
             if ev.model_size_mb is not None and ev.model not in sizes:
                 sizes[ev.model] = ev.model_size_mb
+
         return sizes
 
     def _build_heatmap_matrix(
@@ -288,6 +251,7 @@ class ResultsVisualizer:
         evaluations: list[FormattedEvaluation],
         key: str,
     ) -> tuple[Optional[np.ndarray], list[str], list[str]]:
+
         candidates = [key]
         if not key.startswith("test_"):
             candidates.append(f"test_{key}")
@@ -325,6 +289,7 @@ class ResultsVisualizer:
         ylabel: str,
         filename: str,
     ) -> None:
+
         n_models = len(models)
         n_series = len(series)
         if n_models == 0 or n_series == 0:
@@ -357,7 +322,6 @@ class ResultsVisualizer:
         ax.set_xticks(x)
         ax.set_xticklabels(models, rotation=20, ha="right")
         ax.legend(title="Metric", fontsize=7, loc="best")
-        #ax.grid(axis="y", alpha=0.3)
         ax.grid(False)
 
         plt.tight_layout()
@@ -372,6 +336,7 @@ class ResultsVisualizer:
         title: str,
         filename: str,
     ) -> None:
+
         n_rows, n_cols = matrix.shape
         fig_w = max(8, n_cols * 1.5)
         fig_h = max(6, n_rows * 1.2)
@@ -443,7 +408,6 @@ class ResultsVisualizer:
         ax.set_yticks(y)
         ax.set_yticklabels(models)
         ax.legend(title="Metric", fontsize=8, loc="best")
-        # ax.grid(axis="x", alpha=0.3)
         ax.grid(False)
 
         plt.tight_layout()
@@ -483,7 +447,6 @@ class ResultsVisualizer:
         ax.set_title(title)
         ax.set_yticks(y)
         ax.set_yticklabels(labels)
-        #ax.grid(axis="x", alpha=0.3)
         ax.grid(False)
 
         plt.tight_layout()

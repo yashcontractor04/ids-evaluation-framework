@@ -14,7 +14,6 @@ from ids_eval.dto.run_config import RunConfig
 from ids_eval.run_config_pipeline.config_manager import ConfigManager
 from ids_eval.enumeration.preprocess_method import PreprocessMethod
 
-
 class DataManager:
     """Orchestrates the entire data preparation pipeline."""
 
